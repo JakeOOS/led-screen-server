@@ -1080,8 +1080,7 @@ def play_intro():
 # Diary screen. config.json can carry
 #   "events": [{"date": "2026-12-18", "end": "2026-12-18", "url": ...}, ...]
 # While any of them is still to come (or on now) an EVENT screen joins every
-# schedule band showing the soonest one's clip, with "IN 3 DAYS" / "TOMORROW" /
-# "TODAY" written over the clip's bottom strip. "end" is optional.
+# schedule band showing the soonest one's clip. "end" is optional.
 EVENT = {"ev": None, "days": 0}
 
 def _day_no(y, m, d):
@@ -1112,11 +1111,7 @@ def event_update(tm):
     EVENT["days"] = max(0, best_start - today) if best else 0
 
 def draw_event(ref_ticks):
-    if not _wanim_draw("E", ref_ticks):
-        return
-    d = EVENT["days"]
-    s = "TODAY" if d == 0 else ("TOMORROW" if d == 1 else "IN %d DAYS" % d)
-    screen.text(s, (64 - _text_w(s, FONT_3X5)) // 2, 26, COL_WHITE, font=FONT_3X5)
+    _wanim_draw("E", ref_ticks)
 
 def _text_w(s, font, spacing=1):
     w = 0

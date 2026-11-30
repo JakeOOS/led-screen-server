@@ -3,10 +3,10 @@
     python3 tools/build_calendar_anims.py            # all of them
     python3 tools/build_calendar_anims.py cal_rent   # just one
 
-Each clip is a flat bold colour with a small animated icon on the left and the
-title on the right. Rows 24-31 are a darker strip left empty: the firmware
-writes "IN 3 DAYS" / "TOMORROW" / "TODAY" there live. The preview GIFs bake in
-a sample line so they look as they will on the wall.
+Round two (Jack: "more atmospheric, less clipart"): each clip is a full-frame
+lit scene - gradients, glows, silhouettes - instead of an icon on flat colour.
+The title is baked in along the bottom. Jack didn't like the countdown line
+("IN 3 DAYS") so there isn't one: the screen just shows whatever is next.
 Writes anims/<name>.bin and anims/previews/<name>.gif.
 """
 import math, os, sys
@@ -21,263 +21,391 @@ from mp4_to_anim import build_anim_bytes  # noqa: E402
 FONT_BOLD_5X5 = dict(FONT_BOLD_5X5)
 FONT_BOLD_5X5["N"] = ["##  #", "### #", "#####", "# ###", "#  ##"]
 FONT_BOLD_5X5["&"] = [" ##  ", "#  # ", " ## #", "#  # ", " ## #"]
+FONT_3X5 = dict(FONT_3X5)
+FONT_3X5["'"] = ["#", "#", " ", " ", " "]
 
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
-STRIP_Y = 24
-N = 20            # frames per clip (2 s loop) - keeps each file around 40 KB
+N = 30            # frames per clip (3 s loop), about 60 KB each
+COLORS = 64
 
 
-def base(bg, strip=None):
-    c = Canvas(bg)
-    c.rect(0, STRIP_Y, W, H - STRIP_Y, strip or scale(bg, 0.45))
-    return c
+def ph(f, k=1, off=0.0):
+    """Loop phase 0..TAU, k whole cycles per loop."""
+    return TAU * (k * f / N + off)
 
 
-def title(c, lines, col, shadow=None, x0=27, x1=63):
-    """Lines centred in the right-hand panel; bold if it fits, small if not."""
-    fonts = []
-    for s in lines:
-        f = FONT_BOLD_5X5 if all(ch in FONT_BOLD_5X5 for ch in s) and text_w(s, FONT_BOLD_5X5) <= x1 - x0 else FONT_3X5
-        fonts.append(f)
-    total = len(lines) * 5 + (len(lines) - 1) * 3
-    y = (STRIP_Y - total) // 2
-    for s, f in zip(lines, fonts):
-        x = x0 + (x1 - x0 + 1 - text_w(s, f)) // 2
-        if shadow and f is FONT_BOLD_5X5:
-            c.text(s, x + 1, y + 1, shadow, font=f)
-        c.text(s, x, y, col, font=f)
-        y += 8
+def mul(c, x, y, k):
+    if 0 <= x < W and 0 <= y < H:
+        c.p[x, y] = tuple(int(v * k) for v in c.p[x, y])
 
 
-def line(c, x0, y0, x1, y1, col):
-    n = int(max(abs(x1 - x0), abs(y1 - y0))) or 1
-    for i in range(n + 1):
-        c.px(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, col)
-
-
-# --- 3 Dec: Telegraph Christmas drinks ---------------------------------
-def cal_drinks(f):
-    c = base((130, 30, 190))
-    amber, foam, glass = (255, 176, 20), (255, 250, 235), (225, 215, 255)
-    tilt = 1 if (f // 5) % 2 == 0 else 0            # two pints clinking
-    for side in (0, 1):
-        gx = 3 + tilt if side == 0 else 15 - tilt
-        gy = 6
-        c.rect(gx, gy + 2, 8, 13, amber)
-        c.rect(gx, gy, 8, 3, foam)
-        c.px(gx - 1 + side * 9, gy + 1, foam)
-        c.rect(gx, gy + 15, 8, 1, glass)
-        hx = gx - 2 if side == 0 else gx + 8          # handle
-        c.rect(hx, gy + 5, 2, 1, glass); c.rect(hx, gy + 11, 2, 1, glass)
-        c.rect(hx if side == 0 else hx + 1, gy + 5, 1, 7, glass)
-        for b in range(3):                            # bubbles rising
-            by = gy + 14 - ((f + b * 7 + side * 3) % 12)
-            c.px(gx + 2 + b * 2, by, (255, 225, 140))
-    if tilt:                                          # clink sparkle
-        for dx, dy in ((0, -2), (-2, -3), (2, -3), (0, -4)):
-            c.px(13 + dx, 6 + dy, (255, 240, 120))
-    title(c, ["XMAS", "DRINKS"], WHITE, (70, 10, 110))
+def finish(c, lines, col=WHITE, fade_from=20, floor=0.5):
+    """Fade the picture down a little under the title, then bake the title."""
+    for y in range(fade_from, H):
+        k = 1 - (1 - floor) * min(1, (y - fade_from) / 5)
+        for x in range(W):
+            mul(c, x, y, k)
+    s = lines
+    f = FONT_BOLD_5X5 if all(ch in FONT_BOLD_5X5 or ch == " " for ch in s) and text_w(s, FONT_BOLD_5X5) <= 62 else FONT_3X5
+    x = (W - text_w(s, f)) // 2
+    c.text(s, x + 1, 26, BLACK, font=f)
+    c.text(s, x, 25, col, font=f)
     return c.im
 
 
-# --- 4 Dec: Christmas lights walk ---------------------------------------
-LIGHTS = [(255, 60, 60), (255, 210, 60), (80, 230, 110), (90, 170, 255), (255, 110, 220)]
+def soft(c, cx, cy, r, col, a=1.0):
+    """Soft additive blob (bokeh / lamp)."""
+    c.glow(cx, cy, r, col, a)
+
+
+def cone(c, x0, spread, col, a, y0=0, y1=H):
+    """Additive light cone falling from (x0, y0)."""
+    for y in range(y0, y1):
+        half = 1 + spread * (y - y0)
+        for x in range(int(x0 - half - 1), int(x0 + half + 2)):
+            d = abs(x - x0) / half
+            if d < 1:
+                c.add(x, y, col, a * (1 - d) ** 1.5 * (1 - 0.5 * (y - y0) / (y1 - y0)))
+
+
+# --- 3 Dec: Telegraph Christmas drinks: a warm bar, lights out of focus --------
+def cal_drinks(f):
+    c = Canvas((74, 24, 10), (16, 5, 6))
+    bok = [(255, 170, 60), (255, 90, 50), (255, 210, 120), (120, 220, 120), (255, 120, 160)]
+    for i in range(14):                                          # out-of-focus fairy lights
+        x = rnd(i, 1) * 70 - 3; y = rnd(i, 2) * 13
+        r = 2.5 + rnd(i, 3) * 2.5
+        a = 0.28 + 0.22 * math.sin(ph(f, 1 + i % 2, rnd(i, 4)))
+        soft(c, x, y, r, bok[i % len(bok)], a)
+    soft(c, 32, 12, 16, (255, 150, 40), 0.45)                    # glow behind the glasses
+    lean = 0.5 - 0.5 * math.cos(ph(f))                           # 0..1..0, glasses meet
+    for side in (-1, 1):
+        gx = 32 + side * (8 - 1.5 * lean)
+        for y in range(4, 17):
+            t = (y - 4) / 12
+            half = 3.2 - t * 0.8
+            shift = side * -lean * (1 - t) * 1.2                 # tip towards each other
+            for x in range(int(round(gx + shift - half)), int(round(gx + shift + half)) + 1):
+                edge = abs(x - (gx + shift)) / half
+                beer = lerp((255, 196, 50), (200, 110, 10), t)
+                col = (255, 248, 230) if y < 7 else scale(beer, 1.0 - 0.35 * edge)
+                c.px(x, y, col)
+            c.px(int(round(gx + shift - half)) + 1, y, (255, 235, 170)) if y >= 7 else None
+        for b in range(3):                                       # bubbles
+            by = 15 - ((f * 0.6 + b * 4 + (side + 1) * 2) % 8)
+            c.px(gx + b * 2 - 2 - side * lean, by, (255, 240, 180))
+    if lean > 0.85:                                              # the clink
+        soft(c, 32, 4, 5, (255, 240, 200), 0.9)
+        for dx, dy in ((0, -3), (-3, -2), (3, -2), (-2, 1), (2, 1)):
+            c.px(32 + dx, 4 + dy, WHITE)
+    return finish(c, "XMAS DRINKS", (255, 226, 170))
+
+
+# --- 4 Dec: Christmas lights walk: a street at night under strings of lights ----
+LIGHTS = [(255, 70, 70), (255, 210, 70), (90, 240, 130), (100, 180, 255), (255, 120, 230)]
 
 
 def cal_walk(f):
-    c = base((14, 22, 84))
-    for row, (y0, sag) in enumerate(((2, 4), (13, 3))):       # two swags of bulbs
-        pts = []
-        for x in range(0, 27):
-            y = y0 + sag * math.sin(math.pi * x / 26)
-            c.px(x, y, (60, 70, 120))
-            if x % 4 == 1:
-                pts.append((x, y + 1))
-        for i, (x, y) in enumerate(pts):
-            col = LIGHTS[(i + row * 2) % len(LIGHTS)]
-            on = (i + row + f // 4) % 3 != 0
-            c.rect(int(x), int(round(y)), 2, 2, col if on else scale(col, 0.3))
-            if on:
-                c.glow(x + 0.5, y + 0.5, 3, col, 0.35)
-    for i in range(5):                                          # a little snow
-        x = int(rnd(i, 3) * 26); y = int((rnd(i, 4) * 24 + f * 24 / N * (1 + i % 2)) % 24)
-        c.px(x, y, WHITE)
-    title(c, ["LIGHTS", "WALK"], (255, 214, 60), (5, 8, 40))
-    return c.im
+    c = Canvas((5, 8, 34), (26, 30, 86))
+    for i in range(12):                                          # stars
+        c.px(rnd(i, 21) * 64, rnd(i, 22) * 8, scale(WHITE, 0.35 + 0.3 * math.sin(ph(f, 1, rnd(i, 23)))))
+    for side in (0, 1):                                          # terraces narrowing down the street
+        for x in range(0, 24):
+            top = 3 + x * 0.42
+            xx = x if side == 0 else 63 - x
+            for y in range(int(top), 24):
+                c.px(xx, y, (6, 7, 22))
+            if x % 5 == 2 and x < 21:                            # lit windows
+                for wy in (int(top) + 3, int(top) + 8):
+                    warm = (255, 190, 90) if rnd(x + side * 40, wy) > 0.3 else (255, 120, 60)
+                    c.rect(xx, wy, 2, 2, scale(warm, 0.9)); soft(c, xx + 0.5, wy + 1, 3, warm, 0.25)
+    for y in range(17, 26):                                      # wet road
+        for x in range(20, 44):
+            c.px(x, y, lerp((30, 34, 80), (10, 12, 40), (y - 17) / 8))
+    for k, (ya, sag, x0, x1) in enumerate(((1, 5, 2, 61), (5, 4, 10, 53), (8, 3, 17, 46))):
+        n = (x1 - x0) // 4                                       # three swags, nearest first
+        for i in range(n + 1):
+            t = i / n
+            x = x0 + (x1 - x0) * t
+            y = ya + sag * math.sin(math.pi * t)
+            col = LIGHTS[(i + k) % len(LIGHTS)]
+            tw = 0.55 + 0.45 * math.sin(ph(f, 2, (i * 0.37 + k * 0.2) % 1))
+            c.px(x, y, scale(col, 0.5 + 0.5 * tw))
+            soft(c, x, y, 3.2 - k * 0.5, col, 0.42 * tw)
+            c.add(x, 19 + k, col, 0.22 * tw)                     # reflection on the road
+    for dx, scarf in ((-2, (255, 80, 80)), (1, (90, 200, 255))):  # the two of them
+        x = 32 + dx
+        c.rect(x, 13, 2, 5, (3, 3, 12)); c.px(x, 12, (3, 3, 12)); c.px(x + 1, 12, (3, 3, 12))
+        c.px(x, 14, scarf)
+    for i in range(16):                                          # snow
+        x = (rnd(i, 31) * 64 + 2 * math.sin(ph(f, 1, rnd(i, 32)))) % 64
+        y = (rnd(i, 33) * 32 + f * 32 / N * (1 + i % 2)) % 32
+        c.add(x, y, WHITE, 0.55)
+    return finish(c, "XMAS LIGHTS", (255, 224, 130))
 
 
-# --- 5 Dec: Tate ----------------------------------------------------------
+# --- 5 Dec: Tate: the chimney over the river at dusk ----------------------------
 def cal_tate(f):
-    c = base((255, 88, 36))
-    c.rect(3, 2, 20, 20, (255, 214, 60))                        # gold frame
-    c.rect(5, 4, 16, 16, (250, 245, 230))                       # canvas
-    k = (f // 5) % 4                                            # the painting rearranges itself
-    blocks = [((6, 5, 6, 6), (214, 20, 34)), ((13, 5, 7, 9), (18, 70, 230)),
-              ((6, 12, 6, 7), (255, 200, 0)), ((13, 15, 7, 4), BLACK)]
-    cols = [b[1] for b in blocks]
-    cols = cols[k:] + cols[:k]
-    for (r, _), col in zip(blocks, cols):
-        c.rect(r[0], r[1], r[2], r[3], col)
-    title(c, ["TATE"], WHITE, (150, 40, 10))
-    return c.im
+    c = Canvas((30, 22, 78))
+    horizon = 14
+    for y in range(H):
+        t = min(1, y / horizon)
+        col = lerp(lerp((34, 22, 84), (190, 60, 110), min(1, t * 1.6)), (255, 150, 70), max(0, t * 1.8 - 0.8))
+        if y > horizon:
+            col = scale(lerp((255, 150, 70), (40, 24, 80), min(1, (y - horizon) / 7)), 0.75)
+        for x in range(W):
+            c.px(x, y, col)
+    soft(c, 46, horizon, 11, (255, 200, 110), 0.55)              # low sun
+    for i in range(5):                                           # drifting cloud bands
+        x = (rnd(i, 41) * 80 + f * 64 / N * 0.0 + 6 * math.sin(ph(f, 1, rnd(i, 42)))) % 80 - 8
+        y = 2 + int(rnd(i, 43) * 7)
+        for d in range(int(8 + rnd(i, 44) * 8)):
+            c.add(x + d, y, (255, 150, 150), 0.18)
+    dark = (14, 8, 30)
+    c.rect(10, 9, 44, horizon - 9, dark)                         # the power station
+    c.rect(29, 1, 5, 9, dark)                                    # chimney
+    c.rect(4, 12, 6, 2, dark); c.rect(54, 11, 8, 3, dark)        # neighbours
+    c.rect(29, 1, 5, 1, (190, 240, 255)); soft(c, 31, 1, 4, (150, 220, 255), 0.6)   # light box
+    for x in range(12, 53, 3):                                   # tall windows, some lit
+        lit = rnd(x, 45) > 0.45
+        c.rect(x, 10, 1, 3, (255, 200, 110) if lit else (40, 26, 60))
+    c.rect(0, horizon, W, 1, (20, 12, 40))                       # embankment
+    for y in range(horizon + 1, 26):                             # river: shimmer + reflections
+        for x in range(W):
+            w = math.sin(x * 0.9 + y * 1.7 + ph(f, 1)) * math.sin(x * 0.23 - ph(f, 1) + y)
+            if w > 0.55:
+                c.add(x, y, (255, 190, 120), 0.35)
+        c.add(31 + int(round(math.sin(y * 1.3 + ph(f, 2)))), y, (150, 220, 255), 0.5 - (y - horizon) * 0.04)
+    return finish(c, "TATE", (255, 236, 200))
 
 
-# --- 6 Dec: ice hockey ----------------------------------------------------
+# --- 6 Dec: ice hockey: a skater under the arena lights -------------------------
 def cal_hockey(f):
-    c = base((24, 150, 235))
-    c.rect(0, 19, 27, 5, (225, 242, 255))                       # ice
-    wood, tape = (120, 70, 30), (20, 20, 30)
-    line(c, 4, 2, 15, 18, wood); line(c, 5, 2, 16, 18, wood)    # crossed sticks
-    line(c, 21, 2, 10, 18, wood); line(c, 22, 2, 11, 18, wood)
-    c.rect(15, 18, 6, 2, tape); c.rect(5, 18, 6, 2, tape)       # blades
-    t = f / N                                                   # puck slides across the ice
-    px = -3 + t * 32
-    c.rect(int(px), 21, 4, 2, BLACK)
-    for i in range(1, 4):
-        c.px(int(px) - i * 2, 22, (150, 200, 235))
-    title(c, ["ICE", "HOCKEY"], WHITE, (8, 70, 140))
-    return c.im
+    c = Canvas((3, 8, 22), (8, 20, 46))
+    for i in range(28):                                          # crowd in the dark
+        c.px(rnd(i, 51) * 64, 3 + rnd(i, 52) * 6, scale((120, 150, 200), 0.25 + 0.3 * rnd(i + f // 5, 53)))
+    c.rect(0, 10, W, 2, (225, 232, 240)); c.rect(0, 11, W, 1, (200, 30, 40))    # boards
+    for y in range(12, 26):                                      # ice
+        for x in range(W):
+            c.px(x, y, lerp((150, 205, 240), (60, 110, 170), (y - 12) / 13))
+    c.rect(0, 16, W, 1, (190, 90, 110))                          # red line across
+    for i, x0 in enumerate((10, 32, 54)):                        # floodlights sweeping a little
+        sway = 3 * math.sin(ph(f, 1, i / 3))
+        cone(c, x0 + sway, 0.75, (140, 190, 255), 0.42, 0, 22)
+        soft(c, x0, 0, 3, WHITE, 0.9)
+    t = f / N                                                    # the skater crosses once a loop
+    sx = -6 + t * 76
+    stride = math.sin(ph(f, 3))
+    body = (8, 10, 24)
+    c.rect(int(sx), 9, 3, 3, body); c.rect(int(sx) + 1, 7, 2, 2, body)           # torso, helmet
+    c.px(int(sx) + 1, 7, (220, 40, 50))
+    c.px(int(sx) + (1 if stride > 0 else 0), 12, body); c.px(int(sx) + 2 + (1 if stride > 0 else 0), 13, body)
+    c.px(int(sx) - (1 if stride < 0 else 0), 13, body)
+    for i in range(4):                                           # stick
+        c.px(int(sx) + 3 + i, 10 + i, (150, 110, 60))
+    c.rect(int(sx) + 7, 14, 2, 1, BLACK)                         # puck
+    for y in (15, 16, 17):                                       # reflection on the ice
+        c.add(int(sx) + 1, y, (-60, -60, -40), 1) if False else mul(c, int(sx) + 1, y, 0.7)
+    for i in range(6):                                           # spray behind the blades
+        c.add(sx - 1 - i * 1.5, 13 - (i % 2), WHITE, 0.7 - i * 0.11)
+    return finish(c, "ICE HOCKEY", WHITE)
 
 
-# --- 9 Dec: Oh, Mary! -----------------------------------------------------
+# --- 9 Dec: Oh, Mary!: house lights down, curtain up -----------------------------
+CURTAIN = [(205, 15, 40), (160, 8, 28), (105, 2, 16), (160, 8, 28)]
+
+
 def cal_mary(f):
-    c = base((235, 30, 120))
-    c.rect(2, 2, 22, 20, (40, 6, 34))                           # stage
-    c.glow(13, 14, 9, (255, 190, 120), 0.8)                     # spotlight
-    open_ = 2 + int(3 * (0.5 - 0.5 * math.cos(TAU * f / N)))    # curtains breathe open
-    reds = [(205, 15, 40), (150, 8, 28)]
-    for x in range(0, 11 - open_):
-        for y in range(2, 22):
-            c.px(2 + x, y, reds[(x // 2) % 2]); c.px(23 - x, y, reds[(x // 2) % 2])
-    for x in range(2, 24):                                      # valance
-        d = 2 if (x % 4) in (1, 2) else 1
-        c.rect(x, 2, 1, 2 + d, (230, 30, 60))
-        c.px(x, 4 + d, (255, 210, 70))
-    title(c, ["OH,", "MARY!"], WHITE, (130, 5, 60))
-    return c.im
+    c = Canvas((36, 0, 30), (10, 0, 12))
+    sx = 32 + 9 * math.sin(ph(f))
+    cone(c, sx, 0.55, (255, 120, 190), 0.55, 0, 20)              # follow spot
+    soft(c, sx, 15, 9, (255, 200, 220), 0.5)
+    part = 2.5 * (0.5 - 0.5 * math.cos(ph(f)))                   # curtains breathe
+    for x in range(0, 20):
+        edge = 13 - part + 2 * math.sin(x * 0.9)
+        if x > edge:
+            continue
+        for y in range(H):
+            sway = math.sin(y * 0.35 + x * 0.8 + ph(f)) * 0.5
+            col = scale(CURTAIN[int(x + sway) % 4], 1.0 - 0.014 * y)
+            c.px(x, y, col); c.px(63 - x, y, col)
+    for x in range(W):                                           # valance and gold fringe
+        drop = 3 + (1 if (x % 8) in (3, 4) else 0)
+        for y in range(drop + 1):
+            c.px(x, y, CURTAIN[(x // 2) % 4])
+        c.px(x, drop + 1, (255, 205, 70))
+    for x in range(14, 50, 3):                                   # footlights
+        on = 0.6 + 0.4 * math.sin(ph(f, 2, x / 9))
+        c.px(x, 16, scale((255, 225, 120), on)); soft(c, x, 16, 2.5, (255, 190, 80), 0.3 * on)
+    return finish(c, "OH, MARY!", (255, 190, 225))
 
 
-# --- 10 Dec: penguins -------------------------------------------------------
-PENGUIN = [
-    "...kkkk...",
-    "..kkkkkk..",
-    "..kwkkwk..",
-    "..kkookk..",
-    ".kkwwwwkk.",
-    "kkwwwwwwkk",
-    "kkwwwwwwkk",
-    "kkwwwwwwkk",
-    ".kwwwwwwk.",
-    ".kkwwwwkk.",
-    "..kkkkkk..",
-]
-
-
+# --- 10 Dec: penguins: the colony under the aurora --------------------------------
 def cal_penguins(f):
-    c = base((0, 168, 176))
-    c.rect(0, 18, 27, 6, (232, 248, 255))                        # snow
-    cmap = {"k": (16, 20, 34), "w": WHITE, "o": (255, 150, 0)}
-    for i, x in enumerate((2, 14)):                              # two penguins waddling
-        step = ((f // 5) + i) % 2
-        y = 7 - step
-        c.sprite(PENGUIN, x + (1 if step else 0) * (1 if i == 0 else -1), y, cmap)
-        fx = x + (1 if step else 0) * (1 if i == 0 else -1)
-        c.rect(fx + 1 + step, y + 11, 3, 1, (255, 150, 0)); c.rect(fx + 6 - step, y + 11, 3, 1, (255, 150, 0))
-    for i in range(6):
-        x = int(rnd(i, 11) * 26); y = int((rnd(i, 12) * 18 + f * 18 / N) % 18)
-        c.px(x, y, WHITE)
-    title(c, ["PENGUINS"], WHITE, (0, 80, 90))
-    return c.im
+    c = Canvas((2, 5, 28), (8, 34, 60))
+    for i in range(16):
+        c.px(rnd(i, 61) * 64, rnd(i, 62) * 11, scale(WHITE, 0.3 + 0.35 * math.sin(ph(f, 1, rnd(i, 63)))))
+    for x in range(W):                                           # two ribbons of aurora
+        for band, (col, base, amp, k, off) in enumerate((((40, 255, 150), 5, 2.5, 1, 0.0), ((150, 80, 255), 3, 2.0, 2, 0.35))):
+            cy = base + amp * math.sin(x * 0.16 + ph(f, 1, off)) + 1.2 * math.sin(x * 0.07 * (band + 1) - ph(f, 1))
+            strength = 0.5 + 0.5 * math.sin(x * 0.31 + ph(f, k, off))
+            for y in range(0, 14):
+                d = y - cy
+                a = math.exp(-(d * d) / 3.5) if d < 0 else math.exp(-d / 4.0)      # sharp top, long curtain
+                c.add(x, y, col, 0.55 * a * (0.45 + 0.55 * strength))
+    for x in range(W):                                           # ice shelf catching the light
+        top = 14 + int(1.5 * math.sin(x * 0.21) + 1.2 * math.sin(x * 0.07 + 1))
+        for y in range(top, 28):
+            c.px(x, y, lerp((170, 235, 225), (40, 90, 130), min(1, (y - top) / 7)))
+    for i, (px, tall) in enumerate(((10, 8), (17, 6), (32, 8), (39, 5), (52, 7))):   # the colony
+        top = 14 + int(1.5 * math.sin(px * 0.21) + 1.2 * math.sin(px * 0.07 + 1))
+        wob = int(round(math.sin(ph(f, 2, i / 5)))) if i in (1, 3) else 0
+        x = px + wob
+        ink = (4, 8, 20)
+        c.rect(x, top - tall + 2, 4, tall - 1, ink); c.rect(x + 1, top - tall, 2, 2, ink)
+        c.px(x - 1, top - tall + 4, ink); c.px(x + 4, top - tall + 4, ink)             # flippers
+        c.rect(x + 1, top - tall + 3, 2, tall - 3, (215, 240, 235))
+        c.px(x + (3 if i % 2 else 0), top - tall + 1, (255, 160, 40))                  # beak
+        c.px(x, top + 1, (255, 160, 40)); c.px(x + 3, top + 1, (255, 160, 40))         # feet
+    return finish(c, "PENGUINS", (200, 255, 235))
 
 
-# --- 15 Dec: V&A --------------------------------------------------------------
+# --- 15 Dec: V&A: light falling through a gallery ----------------------------------
 def cal_va(f):
-    c = base((0, 132, 84))
-    stone, shade = (245, 236, 214), (196, 180, 150)
-    c.rect(2, 19, 23, 3, stone)                                  # steps
-    c.rect(4, 17, 19, 2, shade)
-    for x in (5, 11, 17):                                        # three columns
-        c.rect(x, 8, 4, 9, stone)
-        c.rect(x + 3, 8, 1, 9, shade)
-    c.rect(3, 6, 21, 2, stone)                                   # lintel
-    for i in range(10):                                          # pediment
-        c.rect(4 + i, 5 - i // 2 if i < 10 else 5, 19 - 2 * i, 1, stone)
-        if 19 - 2 * i <= 1:
-            break
-    sp = [(3, 2), (22, 3), (13, 0), (7, 12), (20, 12)]           # gold glints
-    for i, (x, y) in enumerate(sp):
-        if (f // 4 + i) % 5 == 0:
-            c.px(x, y, (255, 230, 120)); c.px(x - 1, y, (255, 200, 60)); c.px(x + 1, y, (255, 200, 60))
-            c.px(x, y - 1, (255, 200, 60)); c.px(x, y + 1, (255, 200, 60))
-    title(c, ["V&A", "TOUR"], WHITE, (0, 60, 36))
-    return c.im
+    c = Canvas((92, 52, 24), (30, 14, 8))
+    for x in range(W):                                           # back wall with arched window
+        for y in range(0, 16):
+            c.px(x, y, lerp((120, 74, 34), (64, 34, 16), y / 15))
+    for y in range(1, 13):
+        half = 6 if y > 5 else int(math.sqrt(max(0, 36 - (6 - y) ** 2 * 1.44)))
+        for x in range(46 - half, 46 + half + 1):
+            c.px(x, y, lerp((255, 236, 180), (255, 190, 110), y / 12))
+    c.rect(46, 1, 1, 12, (120, 74, 34)); c.rect(40, 7, 13, 1, (120, 74, 34))    # glazing bars
+    soft(c, 46, 6, 12, (255, 210, 130), 0.35)
+    for i in range(3):                                           # shafts of light across the room
+        for y in range(4, 26):
+            xs = 44 - i * 7 - (y - 4) * 1.6
+            breathe = 0.2 + 0.07 * math.sin(ph(f, 1, i / 3))
+            for d in range(5):
+                c.add(xs + d, y, (255, 215, 140), breathe * (1 - abs(d - 2) / 3))
+    for y in range(16, 28):                                      # chequered floor in perspective
+        for x in range(W):
+            depth = (y - 15)
+            u = int((x - 32) / (0.35 + depth * 0.16) + 100) // 4
+            v = int(48 / depth)
+            c.px(x, y, (150, 110, 70) if (u + v) % 2 else (70, 40, 22))
+    stone, shade = (228, 214, 188), (120, 96, 72)
+    for x0 in (2, 58):                                           # columns framing the view
+        c.rect(x0, 0, 4, 20, shade); c.rect(x0 + (0 if x0 > 30 else 2), 0, 2, 20, (70, 50, 36))
+        c.rect(x0 - 1, 19, 6, 2, shade)
+    c.rect(17, 13, 7, 4, shade); c.rect(18, 12, 5, 1, stone)                        # plinth
+    c.rect(19, 6, 3, 6, stone); c.rect(19, 3, 3, 3, stone); c.px(20, 2, stone)      # statue, lit side
+    c.rect(18, 7, 1, 3, stone); c.rect(22, 7, 1, 4, shade); c.rect(21, 3, 1, 9, shade)
+    for i in range(14):                                          # dust in the light
+        x = 18 + rnd(i, 71) * 30 + 2 * math.sin(ph(f, 1, rnd(i, 72)))
+        y = (rnd(i, 73) * 18 - f * 18 / N * (0.0) + 2 * math.sin(ph(f, 1, rnd(i, 74)))) % 18
+        c.add(x, y, (255, 240, 200), 0.3 + 0.3 * math.sin(ph(f, 2, rnd(i, 75))))
+    return finish(c, "V&A TOUR", (255, 232, 190))
 
 
-# --- 18 Dec: Rent ----------------------------------------------------------------
+# --- 18 Dec: Rent: one candle in a cold loft, the city behind ------------------------
 def cal_rent(f):
-    c = base((255, 204, 0), (20, 20, 20))
-    c.rect(10, 9, 6, 12, (250, 245, 235))                         # candle
-    c.rect(14, 9, 2, 12, (215, 205, 190))
-    c.rect(8, 21, 10, 2, (40, 40, 40))
-    fl = (f // 2) % 4                                             # flame flickers
-    lean = (0, 1, 0, -1)[fl]
-    c.rect(12, 5, 3, 3, (255, 90, 0)); c.rect(12 + lean, 3, 2, 2, (255, 90, 0)); c.px(13 + lean, 2 - (fl % 2), (255, 60, 0))
-    c.px(13, 6, (255, 240, 180)); c.px(13, 5, (255, 240, 180))
-    title(c, ["RENT"], BLACK)
-    c.rect(29, 4, 33, 1, BLACK); c.rect(29, 18, 33, 1, BLACK)     # stencil bars
-    return c.im
+    c = Canvas((8, 8, 26), (20, 10, 30))
+    sky = [(0, 6), (5, 9), (9, 4), (14, 8), (19, 5), (24, 10), (37, 9), (42, 4), (47, 7), (52, 3), (57, 8), (61, 6)]
+    for i, (x, top) in enumerate(sky):                           # skyline through the window
+        wdt = (sky[i + 1][0] - x) if i + 1 < len(sky) else 4
+        c.rect(x, top, wdt, 18 - top, (16, 14, 44))
+        for wy in range(top + 1, 16, 2):
+            for wx in range(x + 1, x + wdt - 1, 2):
+                if rnd(wx * 7 + wy, 81) > 0.62:
+                    blink = 0.6 + 0.4 * math.sin(ph(f, 1, rnd(wx + wy, 82)))
+                    c.px(wx, wy, scale((255, 205, 110), 0.55 * blink))
+    for x in (0, 21, 42, 63):                                    # loft window frame
+        c.rect(x, 0, 1, 18, (4, 4, 12))
+    c.rect(0, 9, W, 1, (4, 4, 12))
+    fl = 0.72 + 0.16 * math.sin(ph(f, 3)) + 0.12 * math.sin(ph(f, 7, 0.3))        # flicker
+    soft(c, 32, 9, 22 * fl, (255, 130, 40), 0.55 * fl)
+    soft(c, 32, 9, 9, (255, 190, 90), 0.7 * fl)
+    c.rect(0, 17, W, 10, (26, 14, 12))                           # table top
+    for x in range(W):
+        c.add(x, 17, (255, 150, 60), 0.5 * fl * max(0, 1 - abs(x - 32) / 22))
+    c.rect(30, 11, 4, 6, (240, 228, 205)); c.rect(33, 11, 1, 6, (170, 140, 110)); c.px(30, 11, (255, 250, 235))
+    c.px(32, 10, (30, 20, 20))                                   # wick
+    lean = math.sin(ph(f, 3)) * 0.8
+    for i in range(5):                                           # flame
+        w = (1.6, 1.5, 1.1, 0.7, 0.3)[i]
+        cx = 32 + lean * i / 4
+        for x in range(int(round(cx - w)), int(round(cx + w)) + 1):
+            c.px(x, 9 - i, (255, 245, 200) if i < 2 and abs(x - cx) < 0.8 else lerp((255, 190, 60), (255, 90, 20), i / 4))
+    return finish(c, "RENT", (255, 220, 150))
 
 
-# --- 19 Dec: Jack's surprise --------------------------------------------------------
+# --- 19 Dec: Jack's surprise: something glowing under the lid ------------------------
 def cal_surprise(f):
-    c = base((98, 44, 220))
-    hop = int(round(2 * abs(math.sin(math.pi * f / (N / 2)))))     # present hops
-    y = 9 - hop
-    c.rect(4, y + 3, 18, 11, (255, 60, 90))                        # box
-    c.rect(3, y, 20, 4, (255, 100, 125))                           # lid
-    c.rect(12, y, 2, 14, (255, 214, 60))                           # ribbon
-    c.rect(9, y - 2, 3, 2, (255, 214, 60)); c.rect(14, y - 2, 3, 2, (255, 214, 60))
-    c.rect(4, 23, 18, 1, (60, 20, 150))
-    for i, (x, yy) in enumerate(((2, 3), (23, 2), (24, 14), (1, 15))):  # sparkles
-        if (f // 3 + i) % 4 < 2:
-            c.px(x, yy, (255, 240, 150))
-    title(c, ["JACK'S", "SURPRISE"], WHITE, (40, 10, 120))
-    return c.im
+    c = Canvas((30, 10, 70), (10, 4, 30))
+    lift = 0.5 - 0.5 * math.cos(ph(f))                           # lid lifts and settles
+    gap = 1 + lift * 3
+    cx, by = 32, 16
+    for k in range(14):                                          # rays turning slowly
+        ang = -math.pi * (k + (f / N)) / 13
+        for r in range(4, 34):
+            a = (0.34 + 0.4 * lift) * (1 - r / 34) * (1.0 if k % 2 else 0.55)
+            c.add(cx + r * math.cos(ang), by - 7 + r * math.sin(ang) * 0.8, (255, 205, 110), a)
+    soft(c, cx, by - 7, 9 + 5 * lift, (255, 235, 170), 0.6 + 0.4 * lift)
+    for y in range(by - 6, by + 2):                              # box
+        for x in range(cx - 8, cx + 9):
+            c.px(x, y, lerp((230, 40, 90), (120, 14, 60), (y - (by - 6)) / 8 + abs(x - cx) / 40))
+    c.rect(cx - 1, by - 6, 3, 8, (255, 214, 90))
+    ly = int(round(by - 9 - gap))                                # lid, floating
+    c.rect(cx - 9, ly, 19, 3, (255, 90, 130)); c.rect(cx - 9, ly + 2, 19, 1, (190, 40, 90))
+    c.rect(cx - 1, ly, 3, 3, (255, 224, 110))
+    c.rect(cx - 4, ly - 2, 3, 2, (255, 214, 90)); c.rect(cx + 2, ly - 2, 3, 2, (255, 214, 90))
+    for i in range(12):                                          # sparks drifting up
+        t = (rnd(i, 91) + f / N) % 1
+        x = cx + (rnd(i, 92) - 0.5) * 50 * t + (rnd(i, 93) - 0.5) * 8
+        c.add(x, by - 8 - t * 16, (255, 240, 190), (1 - t) * 0.9)
+    return finish(c, "JACK'S SURPRISE", (255, 226, 160))
 
 
-# --- 30 Dec - 1 Jan: New Year's Eve stay ---------------------------------------------
+# --- 30 Dec - 1 Jan: New Year's Eve: fireworks over the rooftops -----------------------
 def cal_nye(f):
-    c = base((8, 10, 40))
-    bursts = [((7, 7), (255, 80, 120), 0), ((19, 12), (255, 214, 60), 7), ((10, 17), (80, 200, 255), 13)]
+    c = Canvas((4, 4, 26), (26, 12, 60))
+    for i in range(14):
+        c.px(rnd(i, 101) * 64, rnd(i, 102) * 10, scale(WHITE, 0.25 + 0.2 * rnd(i, 103)))
+    bursts = [((14, 6), (255, 80, 130), 0.0), ((46, 5), (255, 214, 90), 0.36), ((31, 8), (90, 210, 255), 0.68)]
     for (cx, cy), col, off in bursts:
-        t = ((f + off) % N) / N
-        r = 1 + t * 7
-        a = 1 - t
-        for k in range(10):
-            ang = TAU * k / 10
-            x = cx + r * math.cos(ang); y = cy + r * math.sin(ang) + t * t * 2
-            if y < STRIP_Y and x < 27:
-                c.px(x, y, scale(col, 0.45 + 0.55 * a))
-                if t < 0.5:
-                    c.px(cx + r * 0.55 * math.cos(ang), cy + r * 0.55 * math.sin(ang), col)
-        if t < 0.15:
-            c.px(cx, cy, WHITE)
-    x = 28
-    for ch in "NYE":                                               # double-size title
-        for r, row in enumerate(FONT_BOLD_5X5[ch]):
-            for q, pix in enumerate(row):
-                if pix != " ":
-                    c.rect(x + q * 2 + 1, 8 + r * 2, 2, 2, (120, 60, 0)); 
-        for r, row in enumerate(FONT_BOLD_5X5[ch]):
-            for q, pix in enumerate(row):
-                if pix != " ":
-                    c.rect(x + q * 2, 7 + r * 2, 2, 2, (255, 214, 60))
-        x += 12
-    return c.im
+        t = (f / N + off) % 1
+        if t < 0.18:                                             # rocket climbing
+            y = 17 - (17 - cy) * (t / 0.18)
+            c.px(cx, y, (255, 230, 180)); c.add(cx, y + 1, (255, 160, 80), 0.6); c.add(cx, y + 2, (255, 120, 60), 0.3)
+            continue
+        u = (t - 0.18) / 0.82
+        r = 9 * (1 - (1 - u) ** 2.2)
+        fade = (1 - u) ** 1.3
+        soft(c, cx, cy, 6 + 8 * u, col, 0.5 * fade)              # the sky lights up
+        if u < 0.12:
+            soft(c, cx, cy, 5, WHITE, 0.9)
+        for k in range(16):
+            ang = TAU * k / 16 + rnd(k, 104) * 0.2
+            rr = r * (0.75 + 0.25 * rnd(k + int(cx), 105))
+            for tr in range(4):                                  # each spark leaves a tail
+                q = rr * (1 - tr * 0.13)
+                x = cx + q * math.cos(ang)
+                y = cy + q * math.sin(ang) * 0.85 + u * u * 4
+                c.add(x, y, col if tr else lerp(col, WHITE, 0.6), min(1, fade * 1.5) * (1 - tr * 0.24))
+    roofs = [(0, 15), (6, 13), (11, 16), (17, 12), (22, 15), (29, 14), (34, 16), (40, 12), (45, 15), (51, 13), (57, 16)]
+    for i, (x, top) in enumerate(roofs):                         # rooftops and chimneys
+        wdt = (roofs[i + 1][0] - x) if i + 1 < len(roofs) else 7
+        c.rect(x, top, wdt, 14, (5, 4, 16))
+        if i % 3 == 0:
+            c.rect(x + 1, top - 2, 2, 2, (5, 4, 16))
+        if rnd(i, 106) > 0.4:
+            c.rect(x + wdt // 2, top + 2, 1, 2, (255, 200, 110))
+    return finish(c, "NYE", (255, 226, 160))
 
 
-# name: (frame fn, sample countdown line, countdown text colour)
+# name: (frame fn, sample countdown line)
 CLIPS = {
     "cal_drinks":   (cal_drinks,   "IN 3 DAYS"),
     "cal_walk":     (cal_walk,     "TOMORROW"),
@@ -297,12 +425,11 @@ def build(name):
     frames = [fn(f).convert("RGB") for f in range(N)]
     out = os.path.join(HERE, "..", "anims")
     os.makedirs(os.path.join(out, "previews"), exist_ok=True)
-    data = build_anim_bytes(frames, 16, dither=False)
+    data = build_anim_bytes(frames, COLORS, dither=False)
     open(os.path.join(out, name + ".bin"), "wb").write(data)
     big = []
     for fr in frames:
         c = Canvas(); c.im = fr.copy(); c.p = c.im.load()
-        c.text(sample, (W - text_w(sample, FONT_3X5)) // 2, 26, WHITE)
         big.append(c.im.resize((W * 10, H * 10), Image.Resampling.NEAREST))
     big[0].save(os.path.join(out, "previews", name + ".gif"), save_all=True, append_images=big[1:], duration=100, loop=0)
     print(f"{name}: {N} frames, {len(data) / 1024:.0f} KB")
