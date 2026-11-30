@@ -1,5 +1,5 @@
 {
-  "firmware": "38",
+  "firmware": "39",
 
   "screen_seconds": 12,
 
@@ -25,6 +25,16 @@
   "lon": "-0.1278",
 
   "anim_url": "https://raw.githubusercontent.com/JakeOOS/TidBytTulse/main/anim.bin",
+
+  "xmas": {
+    "start_days": 24,
+    "clips": [
+      {"url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/xmas_red.bin",   "num": [255, 255, 255], "shadow": [120, 0, 12],  "label": [255, 220, 120]},
+      {"url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/xmas_green.bin", "num": [255, 214, 60],  "shadow": [0, 70, 30],   "label": [255, 255, 255]},
+      {"url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/xmas_gold.bin",  "num": [214, 20, 34],   "shadow": [190, 120, 0], "label": [120, 20, 20]},
+      {"url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/xmas_blue.bin",  "num": [255, 255, 255], "shadow": [6, 26, 110],  "label": [255, 214, 60]}
+    ]
+  },
 
   "news_interests": "major UK and world events, science, technology, London, LGBT news, pop culture",
   "news_hours": 6

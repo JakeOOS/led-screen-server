@@ -24,7 +24,7 @@ import json
 
 # Must match "firmware" in config.json -- the bootloader refuses to install
 # a download whose marker doesn't match the version it was told to fetch.
-FW_VERSION = "38"
+FW_VERSION = "39"
 
 # --- CONFIG ---
 # Secrets live in device_config.py, which is gitignored and flashed to the
@@ -761,10 +761,86 @@ def prefetch_swap(url):
     ANIM["loaded"] = False
     return True
 
+# Christmas countdown. config.json can carry
+#   "xmas": {"start_days": 24, "clips": [{"url": ..., "num": [r,g,b],
+#            "shadow": [r,g,b], "label": [r,g,b]}, ...]}
+# From start_days before the 25th up to the day itself, ANIM joins every
+# schedule band, each day keeps one clip (its colour) all day, and the number
+# of sleeps left is drawn over it live. Outside that window nothing changes.
+XMAS = {"days": None, "clip": None}
+
+XMAS_DIGITS = {
+    "0": (30, 63, 51, 51, 51, 51, 51, 63, 30), "1": (12, 28, 60, 12, 12, 12, 12, 63, 63),
+    "2": (30, 63, 51, 3, 6, 12, 24, 63, 63),   "3": (30, 63, 3, 14, 14, 3, 51, 63, 30),
+    "4": (7, 15, 27, 51, 51, 63, 63, 3, 3),    "5": (63, 63, 48, 62, 63, 3, 51, 63, 30),
+    "6": (30, 63, 48, 62, 63, 51, 51, 63, 30), "7": (63, 63, 3, 6, 6, 12, 12, 24, 24),
+    "8": (30, 63, 51, 30, 30, 51, 51, 63, 30), "9": (30, 63, 51, 51, 63, 31, 3, 63, 30),
+}
+
+def xmas_update(tm):
+    """Work out today's countdown and clip from the UK date."""
+    x = CFG.get("xmas")
+    clips = (x or {}).get("clips") or []
+    days = None
+    if clips:
+        y = tm[0]
+        leap = (y % 4 == 0 and y % 100 != 0) or y % 400 == 0
+        days = (359 + (1 if leap else 0)) - tm[7]
+        if not 0 <= days <= int(x.get("start_days", 24)):
+            days = None
+    if days is None:
+        XMAS["days"] = None; XMAS["clip"] = None
+    else:
+        XMAS["days"] = days
+        XMAS["clip"] = clips[days % len(clips)]
+
+def _xmas_col(key, default):
+    c = (XMAS["clip"] or {}).get(key)
+    try:
+        return (int(c[0]), int(c[1]), int(c[2]))
+    except Exception:
+        return default
+
+def _xmas_digits(s, x, y, col):
+    graphics.set_pen(screen.create_pen(col))
+    rect = graphics.rectangle
+    for ch in s:
+        rows = XMAS_DIGITS.get(ch)
+        if rows:
+            for r in range(9):
+                bits = rows[r]
+                for q in range(6):
+                    if bits & (32 >> q):
+                        rect(x + q * 2, y + r * 2, 2, 2)
+        x += 15
+
+def draw_xmas_overlay():
+    days = XMAS["days"]
+    if days is None:
+        return
+    fg = _xmas_col("num", COL_WHITE)
+    sh = _xmas_col("shadow", COL_BLACK)
+    lab = _xmas_col("label", COL_WHITE)
+    if days == 0:
+        for i, word in enumerate(("MERRY", "XMAS")):
+            x = (64 - 2 * _text_w(word, FONT_BOLD_5X5)) // 2
+            y = 5 + i * 12
+            screen.text(word, x + 1, y + 1, sh, font=FONT_BOLD_5X5, scale=2, spacing=2)
+            screen.text(word, x, y, fg, font=FONT_BOLD_5X5, scale=2, spacing=2)
+        return
+    n = str(days)
+    x = (64 - (len(n) * 15 - 3)) // 2
+    _xmas_digits(n, x + 2, 5, sh)
+    _xmas_digits(n, x, 3, fg)
+    s = "SLEEP TO GO" if days == 1 else "SLEEPS TO GO"
+    screen.text(s, (64 - _text_w(s, FONT_3X5)) // 2, 24, lab, font=FONT_3X5)
+
 def playlist_url(now):
     """The animation that should be on now. config.json can name an
     "anim_playlist": [{"url": ..., "minutes": n}, ...] which plays each clip
     for its minutes in turn, on the wall clock; otherwise it's anim_url."""
+    if XMAS["clip"]:
+        return XMAS["clip"].get("url", "")
     pl = CFG.get("anim_playlist") or []
     total = 0
     for e in pl:
@@ -1153,6 +1229,7 @@ def draw_animation(ref_ticks):
                 set_pen(create_pen(lut[data[idx]], lut[data[idx + 1]], lut[data[idx + 2]]))
                 pixel(x, y)
                 idx += 3
+    draw_xmas_overlay()
 
 # =====================================================================
 # --- RENDERERS ---
@@ -1387,6 +1464,9 @@ def main():
         tm = uk_now()
         band = active_band(tm[3])
         screens = band.get("screens") or ["CLOCK"]
+        xmas_update(tm)
+        if XMAS["clip"] and "ANIM" not in screens:
+            screens = list(screens) + ["ANIM"]
         screen_seconds = max(3, int(CFG.get("screen_seconds", 12)))
 
         # All network work happens on a screen-change boundary so any stall
@@ -1435,10 +1515,10 @@ def main():
                 last_anim_fetch = now
                 current_anim_frame = -1
             if "ANIM" in screens and want_url and (
-                    now - last_anim_fetch > ANIM_REFRESH
+                    (not XMAS["clip"] and now - last_anim_fetch > ANIM_REFRESH)
                     or (want_url != anim_loaded_url and now - anim_try > 60)):
                 anim_try = now
-                if CFG.get("anim_playlist"):
+                if CFG.get("anim_playlist") or XMAS["clip"]:
                     screen.clear()               # party mode: just go dark while it loads
                     i75.update()
                 else:
@@ -1488,7 +1568,7 @@ def main():
 
         # Playlist: swap to the prefetched clip the moment its turn comes, and
         # otherwise trickle the next one in while this one plays.
-        if "ANIM" in screens and CFG.get("anim_playlist"):
+        if "ANIM" in screens and CFG.get("anim_playlist") and not XMAS["clip"]:
             want_url = playlist_url(now)
             if want_url != anim_loaded_url and prefetch_swap(want_url):
                 anim_loaded_url = want_url
@@ -1530,6 +1610,8 @@ def main():
             for m in screens:
                 if m == "ANIM" and not anim_available():
                     continue
+                if m == "ANIM" and XMAS["clip"] and anim_loaded_url != playlist_url(now):
+                    continue             # today's colour isn't on flash yet
                 if m == "NEWS" and not DATA["news"]:
                     continue
                 cycle.append(m)
