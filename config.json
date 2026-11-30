@@ -36,6 +36,19 @@
     ]
   },
 
+  "events": [
+    {"date": "2026-12-03", "url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/cal_drinks.bin"},
+    {"date": "2026-12-04", "url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/cal_walk.bin"},
+    {"date": "2026-12-05", "url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/cal_tate.bin"},
+    {"date": "2026-12-06", "url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/cal_hockey.bin"},
+    {"date": "2026-12-09", "url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/cal_mary.bin"},
+    {"date": "2026-12-10", "url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/cal_penguins.bin"},
+    {"date": "2026-12-15", "url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/cal_va.bin"},
+    {"date": "2026-12-18", "url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/cal_rent.bin"},
+    {"date": "2026-12-19", "url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/cal_surprise.bin"},
+    {"date": "2026-12-30", "end": "2027-01-01", "url": "https://raw.githubusercontent.com/JakeOOS/led-screen-server/main/anims/cal_nye.bin"}
+  ],
+
   "news_interests": "major UK and world events, science, technology, London, LGBT news, pop culture",
   "news_hours": 6
 }

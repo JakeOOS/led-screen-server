@@ -975,6 +975,8 @@ WANIM = {
           "pens": None, "cur": -1},
     # One-shot sting played before a news story the first time it shows.
     "N": {"path": "intro.bin", "x": 0, "loaded": False, "pens": None, "cur": -1},
+    # The next thing in the diary (see EVENT below).
+    "E": {"path": "event.bin", "x": 0, "loaded": False, "pens": None, "cur": -1},
 }
 WSTATE = {"drawn": False, "last_try": -9999}
 
@@ -1074,6 +1076,47 @@ def play_intro():
             time.sleep(spare / 1000)
     return True
 
+
+# Diary screen. config.json can carry
+#   "events": [{"date": "2026-12-18", "end": "2026-12-18", "url": ...}, ...]
+# While any of them is still to come (or on now) an EVENT screen joins every
+# schedule band showing the soonest one's clip, with "IN 3 DAYS" / "TOMORROW" /
+# "TODAY" written over the clip's bottom strip. "end" is optional.
+EVENT = {"ev": None, "days": 0}
+
+def _day_no(y, m, d):
+    """Days since a fixed point, for date arithmetic."""
+    if m < 3:
+        y -= 1; m += 12
+    return 365 * y + y // 4 - y // 100 + y // 400 + (153 * (m - 3) + 2) // 5 + d
+
+def _date_no(s):
+    try:
+        return _day_no(int(s[0:4]), int(s[5:7]), int(s[8:10]))
+    except Exception:
+        return None
+
+def event_update(tm):
+    today = _day_no(tm[0], tm[1], tm[2])
+    best = None; best_start = None
+    for e in CFG.get("events") or []:
+        start = _date_no(e.get("date", ""))
+        if start is None or not e.get("url"):
+            continue
+        end = _date_no(e.get("end", "")) or start
+        if end < today:
+            continue
+        if best is None or start < best_start:
+            best = e; best_start = start
+    EVENT["ev"] = best
+    EVENT["days"] = max(0, best_start - today) if best else 0
+
+def draw_event(ref_ticks):
+    if not _wanim_draw("E", ref_ticks):
+        return
+    d = EVENT["days"]
+    s = "TODAY" if d == 0 else ("TOMORROW" if d == 1 else "IN %d DAYS" % d)
+    screen.text(s, (64 - _text_w(s, FONT_3X5)) // 2, 26, COL_WHITE, font=FONT_3X5)
 
 def _text_w(s, font, spacing=1):
     w = 0
@@ -1444,6 +1487,8 @@ def main():
     fw_armed = False
     last_anim_fetch = -9999
     anim_loaded_url = ""  # which url anim.bin came from
+    event_loaded = [_read("event_meta.txt")]   # which url event.bin came from
+    event_try = -9999
     anim_try = -9999
     last_wifi_try = -9999
     last_brightness = -1
@@ -1467,6 +1512,9 @@ def main():
         xmas_update(tm)
         if XMAS["clip"] and "ANIM" not in screens:
             screens = list(screens) + ["ANIM"]
+        event_update(tm)
+        if EVENT["ev"]:
+            screens = list(screens) + ["EVENT"]
         screen_seconds = max(3, int(CFG.get("screen_seconds", 12)))
 
         # All network work happens on a screen-change boundary so any stall
@@ -1554,6 +1602,20 @@ def main():
                     else:
                         print("Weather anim fetch", want, res)
 
+            # Diary clip: fetch it when the next event changes.
+            ev_url = (EVENT["ev"] or {}).get("url", "")
+            if ev_url and ev_url != event_loaded[0] and now - event_try > 120:
+                event_try = now
+                if fetch_animation(ev_url, dest=WANIM["E"]["path"]) == "OK":
+                    event_loaded[0] = ev_url
+                    WANIM["E"]["loaded"] = False
+                    WANIM["E"]["cur"] = -1
+                    try:
+                        with open("event_meta.txt", "w") as f:
+                            f.write(ev_url)
+                    except OSError:
+                        pass
+
             # News intro clip: fetch it once, and again if its URL changes.
             intro_url = CFG.get("news_intro_url", NEWS_INTRO_URL)
             if ("NEWS" in screens and intro_url != _read("intro_meta.txt")
@@ -1591,6 +1653,8 @@ def main():
             ANIM["pens"] = None          # rebuild palette pens at new brightness
             WANIM["L"]["pens"] = None
             WANIM["N"]["pens"] = None
+            WANIM["E"]["pens"] = None
+            WANIM["E"]["cur"] = -1
             WANIM["L"]["cur"] = -1
             WSTATE["drawn"] = False
             current_anim_frame = -1
@@ -1614,6 +1678,8 @@ def main():
                     continue             # today's colour isn't on flash yet
                 if m == "NEWS" and not DATA["news"]:
                     continue
+                if m == "EVENT" and event_loaded[0] != (EVENT["ev"] or {}).get("url", ""):
+                    continue             # its clip isn't on flash yet
                 cycle.append(m)
             if not cycle:
                 cycle = ["CLOCK"]
@@ -1622,6 +1688,8 @@ def main():
 
         if mode == "ANIM" and last_mode != "ANIM":
             current_anim_frame = -1
+        if mode == "EVENT" and last_mode != "EVENT":
+            WANIM["E"]["cur"] = -1
         if mode == "WEATHER" and last_mode != "WEATHER":
             WSTATE["drawn"] = False
             WANIM["L"]["cur"] = -1
@@ -1639,6 +1707,7 @@ def main():
         elif mode == "WEATHER": draw_weather_split(DATA["weather"], now_ticks)
         elif mode == "NEWS":    draw_news_screen(DATA["news"], time.ticks_diff(now_ticks, news_start), news_avail)
         elif mode == "ANIM":    draw_animation(now_ticks)
+        elif mode == "EVENT":   draw_event(now_ticks)
         elif mode == "CLOCK":   draw_clock(tm)
         else:                   screen.clear()
 
